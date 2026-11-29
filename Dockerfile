@@ -32,6 +32,7 @@ WORKDIR /app
 
 COPY --from=builder --chown=appuser:appuser /app/.venv /app/.venv
 COPY --from=builder --chown=appuser:appuser /app/src /app/src
+COPY --chown=appuser:appuser evals/fixtures /app/evals/fixtures
 
 RUN mkdir -p /app/data/uploads && chown -R appuser:appuser /app/data
 

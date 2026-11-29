@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
 from pdf_intel.api.dependencies import AppContainer, create_app_container, get_container
@@ -18,6 +20,7 @@ from pdf_intel.core.config import Settings, get_settings
 from pdf_intel.core.logging import configure_logging, get_logger
 
 logger = get_logger(__name__)
+_STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 class HealthResponse(BaseModel):
@@ -77,6 +80,13 @@ def create_app(
 
     application.include_router(documents_router)
     application.include_router(extractions_router)
+
+    if _STATIC_DIR.exists():
+        application.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
+
+    @application.get("/", include_in_schema=False)
+    async def serve_web_app() -> FileResponse:
+        return FileResponse(path=str(_STATIC_DIR / "index.html"), media_type="text/html")
 
     @application.get(
         "/v1/health",

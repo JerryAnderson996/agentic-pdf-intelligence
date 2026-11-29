@@ -30,7 +30,7 @@ def _find_section_by_id(toc: list[TOCSection], section_id: str) -> TOCSection | 
     return None
 
 
-def _resolve_section_id_for_page(toc: list[TOCSection], page_number: int) -> str:
+def resolve_section_id_for_page(toc: list[TOCSection], page_number: int) -> str:
     best_id = "UNKNOWN"
     best_level = -1
     best_span = 10**9
@@ -45,7 +45,7 @@ def _resolve_section_id_for_page(toc: list[TOCSection], page_number: int) -> str
     return best_id
 
 
-def _chunks_from_table(
+def build_chunks_from_table(
     table: ExtractedTable,
     toc: list[TOCSection],
 ) -> list[IndexedChunk]:
@@ -197,7 +197,7 @@ def make_selective_indexer_node(
             )
             stitched_count += sum(1 for t in tables if t.was_stitched)
             for table in tables:
-                all_chunks.extend(_chunks_from_table(table, doc.toc))
+                all_chunks.extend(build_chunks_from_table(table, doc.toc))
 
             page_texts = await pdf_parser.read_page_range(doc.file_path, start_page, end_page)
             for page_num, text in page_texts.items():
@@ -205,7 +205,7 @@ def make_selective_indexer_node(
                 cleaned = " ".join(text.split())
                 if not cleaned:
                     continue
-                sec_id = _resolve_section_id_for_page(doc.toc, page_num)
+                sec_id = resolve_section_id_for_page(doc.toc, page_num)
                 found_codes = list(dict.fromkeys(_CODE_TOKEN_RE.findall(cleaned)))
                 appendix_refs = [m.group(0) for m in _APPENDIX_RE.finditer(cleaned)]
                 all_chunks.append(

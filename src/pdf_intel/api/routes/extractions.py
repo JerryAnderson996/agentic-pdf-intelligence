@@ -1,4 +1,4 @@
-"""Asynchronous extraction job submission and status polling endpoints."""
+"""Asynchronous extraction job submission, listing, and status polling endpoints."""
 
 from __future__ import annotations
 
@@ -10,9 +10,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from pdf_intel.api.dependencies import AppContainer, get_container
+from pdf_intel.api.dependencies import (
+    AppContainer,
+    build_workflow_for_request,
+    get_container,
+)
 from pdf_intel.core.logging import get_logger
 from pdf_intel.domain.schemas import ExtractionJob, ExtractionMetrics, JobStatus
+from pdf_intel.infrastructure.llm.provider import RuntimeLLMConfig
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/v1/extractions", tags=["extractions"])
@@ -26,6 +31,7 @@ class ExtractionCreateRequest(BaseModel):
     doc_id: str = Field(min_length=1)
     target_record_type: str = Field(min_length=1)
     query: str = Field(min_length=1)
+    llm_config: RuntimeLLMConfig | None = None
 
 
 class ExtractionCreateResponse(BaseModel):
@@ -39,7 +45,11 @@ class ExtractionCreateResponse(BaseModel):
     status: JobStatus
 
 
-async def _run_extraction_background(container: AppContainer, job_id: str) -> None:
+async def _run_extraction_background(
+    container: AppContainer,
+    job_id: str,
+    runtime_config: RuntimeLLMConfig | None,
+) -> None:
     """Execute the LangGraph workflow asynchronously and persist verified results & telemetry."""
     job = await container.job_store.get(job_id)
     if job is None:
@@ -54,7 +64,8 @@ async def _run_extraction_background(container: AppContainer, job_id: str) -> No
     await container.job_store.save(running_job)
 
     try:
-        result = await container.workflow.run(
+        workflow = build_workflow_for_request(container, runtime_config)
+        result = await workflow.run(
             doc_id=running_job.doc_id,
             target_record_type=running_job.target_record_type,
             query=running_job.query,
@@ -93,6 +104,18 @@ async def _run_extraction_background(container: AppContainer, job_id: str) -> No
         await container.job_store.save(failed_job)
 
 
+@router.get(
+    "",
+    response_model=list[ExtractionJob],
+    status_code=status.HTTP_200_OK,
+)
+async def list_extraction_jobs(
+    container: Annotated[AppContainer, Depends(get_container)],
+) -> list[ExtractionJob]:
+    """List recent extraction jobs ordered newest first."""
+    return await container.job_store.list_all()
+
+
 @router.post(
     "",
     response_model=ExtractionCreateResponse,
@@ -110,6 +133,16 @@ async def create_extraction(
             detail=f"Document '{payload.doc_id}' not found.",
         )
 
+    # Validate runtime LLM config eagerly before queueing background job
+    if payload.llm_config is not None:
+        try:
+            build_workflow_for_request(container, payload.llm_config)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+
     job_id = f"job-{uuid.uuid4().hex[:12]}"
     job = ExtractionJob(
         job_id=job_id,
@@ -122,7 +155,7 @@ async def create_extraction(
     await container.job_store.save(job)
 
     task = asyncio.create_task(
-        _run_extraction_background(container, job_id),
+        _run_extraction_background(container, job_id, payload.llm_config),
         name=f"extraction-{job_id}",
     )
     container.background_tasks.add(task)
@@ -133,6 +166,7 @@ async def create_extraction(
         job_id=job_id,
         doc_id=payload.doc_id,
         target_record_type=payload.target_record_type,
+        runtime_provider=payload.llm_config.provider if payload.llm_config else container.settings.llm_provider,
     )
     return ExtractionCreateResponse(
         job_id=job_id,

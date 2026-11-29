@@ -41,3 +41,11 @@ class InMemoryJobStore:
     async def get(self, job_id: str) -> ExtractionJob | None:
         async with self._lock:
             return self._jobs.get(job_id)
+
+    async def list_all(self) -> list[ExtractionJob]:
+        async with self._lock:
+            return sorted(
+                self._jobs.values(),
+                key=lambda job: job.created_at,
+                reverse=True,
+            )

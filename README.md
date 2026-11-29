@@ -138,20 +138,28 @@ uv run python scripts/generate_manual.py --pages 120 --output-dir evals/fixtures
 uv run python evals/benchmark_vs_rag.py --pages 120
 ```
 
-### 3. Run the FastAPI Microservice Locally
+### 3. Launch the Interactive Web Application & API Locally
 
 ```bash
 cp .env.example .env
 uv run uvicorn pdf_intel.api.main:app --reload --port 8000
 ```
 
-#### Example API Workflow
+Then open **`http://127.0.0.1:8000`** in your browser to use the integrated Web App:
+- **Drag & Drop any PDF** (or click **Demo SEPA (120p)** for an instant 120-page banking specification demo).
+- **Interactive TOC Explorer**: browse the document's section tree and jump directly to page ranges.
+- **Tab 1 — Agentic Extraction (LangGraph + Pydantic v2)**: launch multi-agent record layout jobs, watch live metrics (`pages_read`, tokens, validation retries, latency), inspect the full LangGraph audit trail, and export verified **JSON / CSV** contracts.
+- **Tab 2 — Hybrid Search & Q&A (Any PDF)**: run selective Qdrant Dense + Sparse RRF search with grounded page/section citations on *any* uploaded PDF.
+- **Tab 3 — Multi-Page Table Stitcher & Page Reader**: stitch tables across page breaks with automatic header inheritance and download CSV/JSON.
+- **Runtime LLM Switcher**: toggle between `Mock (Deterministic)`, `Mock (Self-Repair Guardrail Demo)`, `OpenAI`, `Google Gemini`, and local `Ollama` directly in the UI.
+
+#### Example API Workflow (`curl`)
 
 ```bash
 # 1. Check API & Qdrant readiness
 curl http://127.0.0.1:8000/v1/health
 
-# 2. Ingest PDF & extract TOC hierarchy immediately
+# 2. Ingest PDF & extract TOC hierarchy immediately (or POST /v1/documents/demo)
 curl -X POST http://127.0.0.1:8000/v1/documents/ingest \
   -F "file=@evals/fixtures/SEPA_Core_Spec_v2.pdf"
 
@@ -169,6 +177,15 @@ curl -X POST http://127.0.0.1:8000/v1/extractions \
 
 # 5. Poll job status, metrics, audit trail, and verified RecordLayoutContract
 curl http://127.0.0.1:8000/v1/extractions/<job_id>
+
+# 6. Generic PDF endpoints: Hybrid Search & Multi-Page Table Stitching
+curl -X POST http://127.0.0.1:8000/v1/documents/<doc_id>/search \
+  -H "Content-Type: application/json" \
+  -d '{"query": "ISO 4217 settlement currency codes", "section_id": "6.1"}'
+
+curl -X POST http://127.0.0.1:8000/v1/documents/<doc_id>/tables \
+  -H "Content-Type: application/json" \
+  -d '{"start_page": 51, "end_page": 53}'
 ```
 
 ### 4. Run with Docker Compose (Qdrant + API + Optional Observability)

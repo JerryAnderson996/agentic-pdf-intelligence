@@ -15,11 +15,12 @@ import re
 from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from pydantic import BaseModel, ConfigDict, Field
 
 from pdf_intel.core.config import Settings
 from pdf_intel.core.logging import get_logger
 from pdf_intel.domain.ports import LLMExtractionResult, LLMPlanResult, LLMProviderPort
-from pdf_intel.domain.schemas import NavigationPlan, TOCSection, TokenUsage
+from pdf_intel.domain.schemas import NavigationPlan, SearchHit, TOCSection, TokenUsage
 
 logger = get_logger(__name__)
 
@@ -589,3 +590,101 @@ def create_llm_provider(
         return LangChainLLMProvider(ollama_model)
 
     raise ValueError(f"Unsupported LLM provider: {settings.llm_provider}")
+
+
+class RuntimeLLMConfig(BaseModel):
+    """Per-request LLM runtime override supplied optionally from the Web UI (never persisted)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = Field(
+        default="mock",
+        pattern=r"^(mock|mock_self_heal|openai|gemini|ollama)$",
+    )
+    model: str | None = None
+    api_key: str | None = Field(default=None, repr=False)
+    ollama_base_url: str | None = None
+
+
+def create_runtime_llm_provider(
+    settings: Settings,
+    runtime_config: RuntimeLLMConfig,
+) -> LLMProviderPort:
+    """Create a request-scoped LLMProviderPort without mutating global Settings."""
+    if runtime_config.provider == "mock":
+        return MockLLMProvider(simulate_validation_failure=False)
+    if runtime_config.provider == "mock_self_heal":
+        return MockLLMProvider(simulate_validation_failure=True)
+
+    override_settings = settings.model_copy(
+        update={
+            "llm_provider": runtime_config.provider,
+            "llm_model": runtime_config.model or settings.llm_model,
+            "openai_api_key": (
+                runtime_config.api_key
+                if runtime_config.provider == "openai" and runtime_config.api_key
+                else settings.openai_api_key
+            ),
+            "gemini_api_key": (
+                runtime_config.api_key
+                if runtime_config.provider == "gemini" and runtime_config.api_key
+                else settings.gemini_api_key
+            ),
+            "ollama_base_url": runtime_config.ollama_base_url or settings.ollama_base_url,
+        }
+    )
+    return create_llm_provider(override_settings)
+
+
+async def synthesize_grounded_answer(
+    *,
+    query: str,
+    hits: list[SearchHit],
+    settings: Settings,
+    runtime_config: RuntimeLLMConfig | None = None,
+) -> tuple[str, str]:
+    """Synthesize a grounded answer citing exact pages & sections from Hybrid RRF search hits."""
+    if not hits:
+        return (
+            "Nessun passaggio pertinente trovato nell'intervallo di pagine selezionato. "
+            "Prova ad ampliare la sezione o a rimuovere il filtro codice esatto.",
+            "extractive",
+        )
+
+    provider_name = runtime_config.provider if runtime_config is not None else settings.llm_provider
+    if provider_name in {"mock", "mock_self_heal"}:
+        top_hits = hits[:4]
+        bullet_lines: list[str] = [
+            f"Risposta estratta dai {len(top_hits)} passaggi più rilevanti (Qdrant Hybrid Dense+Sparse RRF):"
+        ]
+        for idx, hit in enumerate(top_hits, start=1):
+            snippet = " ".join(hit.text.split())
+            if len(snippet) > 260:
+                snippet = f"{snippet[:257]}..."
+            bullet_lines.append(
+                f"{idx}. [Pag. {hit.page_number}, §{hit.section_id}, {hit.content_type}] {snippet}"
+            )
+        return "\n".join(bullet_lines), "deterministic-extractive"
+
+    # Use live LLM (OpenAI / Gemini / Ollama) grounded exclusively on retrieved passages
+    context_blocks = "\n\n".join(
+        f"[Source {i} | Page {h.page_number} | Section {h.section_id} | Type {h.content_type}]\n{h.text}"
+        for i, h in enumerate(hits[:6], start=1)
+    )
+    system_prompt = (
+        "You are a precise enterprise PDF analyst. Answer the user's question using ONLY "
+        "the retrieved sources below. Always cite page numbers and section IDs in brackets "
+        "(e.g. [Page 51, §3.1]). Never fabricate values or codes not present in the sources. "
+        "Reply in the same language as the user's question."
+    )
+    human_prompt = f"Question: {query}\n\nRetrieved Sources:\n{context_blocks}"
+
+    effective_cfg = runtime_config or RuntimeLLMConfig(provider=settings.llm_provider)
+    adapter = create_runtime_llm_provider(settings, effective_cfg)
+    if isinstance(adapter, LangChainLLMProvider):
+        response: AIMessage = await adapter._model.ainvoke(
+            [SystemMessage(content=system_prompt), HumanMessage(content=human_prompt)]
+        )
+        return str(response.content), f"{provider_name}:{effective_cfg.model or settings.llm_model}"
+
+    return context_blocks[:600], "deterministic-extractive"

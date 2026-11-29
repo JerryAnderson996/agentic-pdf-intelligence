@@ -16,7 +16,11 @@ from pdf_intel.domain.ports import (
     PDFParserPort,
     VectorStorePort,
 )
-from pdf_intel.infrastructure.llm.provider import create_llm_provider
+from pdf_intel.infrastructure.llm.provider import (
+    RuntimeLLMConfig,
+    create_llm_provider,
+    create_runtime_llm_provider,
+)
 from pdf_intel.infrastructure.pdf.table_parser import PyMuPDFPlumberParser
 from pdf_intel.infrastructure.repositories import InMemoryDocumentStore, InMemoryJobStore
 from pdf_intel.infrastructure.vector.qdrant_store import create_qdrant_store
@@ -34,6 +38,25 @@ class AppContainer:
     llm_provider: LLMProviderPort
     workflow: AgenticExtractionWorkflow
     background_tasks: set[asyncio.Task[None]] = field(default_factory=set)
+    indexed_pages_by_doc: dict[str, set[int]] = field(default_factory=dict)
+
+
+def build_workflow_for_request(
+    container: AppContainer,
+    runtime_config: RuntimeLLMConfig | None,
+) -> AgenticExtractionWorkflow:
+    """Return the default workflow or a request-scoped workflow with a custom LLM provider."""
+    if runtime_config is None:
+        return container.workflow
+
+    override_llm = create_runtime_llm_provider(container.settings, runtime_config)
+    return AgenticExtractionWorkflow(
+        document_store=container.document_store,
+        pdf_parser=container.pdf_parser,
+        vector_store=container.vector_store,
+        llm_provider=override_llm,
+        max_retries=container.settings.max_validation_retries,
+    )
 
 
 def create_app_container(

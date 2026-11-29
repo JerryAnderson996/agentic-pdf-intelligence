@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agentic PDF Intelligence — Workspace</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- Top Header -->
+  <header class="topbar">
+    <div class="topbar-brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+          <line x1="8" y1="13" x2="16" y2="13"/>
+          <line x1="8" y1="17" x2="13" y2="17"/>
+        </svg>
+      </div>
+      <div>
+        <h1>Agentic PDF Intelligence</h1>
+        <p class="subtitle">TOC-First Navigation · Multi-Page Table Stitching · Qdrant Hybrid RRF · LangGraph + Pydantic v2</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <div id="healthBadge" class="pill pill-neutral">
+        <span class="dot"></span>
+        <span>Controllo stato...</span>
+      </div>
+      <button id="toggleLlmBtn" class="btn btn-secondary btn-sm" type="button">
+        Motore LLM: <strong id="llmModeLabel">Mock (Deterministico)</strong>
+      </button>
+      <a class="btn btn-ghost btn-sm" href="/docs" target="_blank" rel="noopener">API Docs</a>
+    </div>
+  </header>
+
+  <!-- Collapsible LLM Configuration Drawer -->
+  <section id="llmDrawer" class="llm-drawer hidden" aria-label="Configurazione Motore LLM">
+    <div class="llm-drawer-inner">
+      <div class="llm-field">
+        <label for="llmProvider">Provider LLM</label>
+        <select id="llmProvider">
+          <option value="mock">Mock — Deterministico (0 API key)</option>
+          <option value="mock_self_heal">Mock — Demo Auto-Repair (simula errore + self-heal Pydantic)</option>
+          <option value="openai">OpenAI (GPT-4o / GPT-4o-mini)</option>
+          <option value="gemini">Google Gemini (Gemini 2.5 Flash / Pro)</option>
+          <option value="ollama">Ollama Locale (OpenAI-compatible)</option>
+        </select>
+      </div>
+      <div class="llm-field" id="llmModelGroup">
+        <label for="llmModel">Modello</label>
+        <input id="llmModel" type="text" placeholder="es. gpt-4o-mini / gemini-2.5-flash / llama3.1" />
+      </div>
+      <div class="llm-field hidden" id="llmKeyGroup">
+        <label for="llmApiKey">API Key (solo in memoria per richiesta)</label>
+        <input id="llmApiKey" type="password" placeholder="sk-... / AIza..." autocomplete="off" />
+      </div>
+      <div class="llm-field hidden" id="llmOllamaGroup">
+        <label for="llmOllamaUrl">Ollama Base URL</label>
+        <input id="llmOllamaUrl" type="text" value="http://localhost:11434/v1" />
+      </div>
+      <div class="llm-drawer-note">
+        Le credenziali restano esclusivamente in memoria del browser e vengono inviate solo nella singola richiesta (mai salvate su disco).
+      </div>
+    </div>
+  </section>
+
+  <!-- Main 2-Column Workspace -->
+  <main class="workspace">
+    <!-- Left Sidebar: Upload + Document Switcher + TOC Explorer -->
+    <aside class="sidebar">
+      <section class="card upload-card">
+        <div class="card-header">
+          <h2>1. Carica un PDF</h2>
+          <button id="loadDemoBtn" class="btn btn-accent btn-xs" type="button" title="Carica il manuale bancario sintetico SEPA da 120 pagine">
+            Demo SEPA (120p)
+          </button>
+        </div>
+
+        <div id="dropZone" class="dropzone" role="button" tabindex="0" aria-label="Trascina qui un PDF o clicca per selezionarlo">
+          <input id="pdfFileInput" type="file" accept="application/pdf,.pdf" hidden />
+          <svg class="dropzone-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+          <p class="dropzone-title">Trascina qui il tuo PDF</p>
+          <p class="dropzone-hint">oppure clicca per selezionare un file locale</p>
+        </div>
+
+        <div id="uploadStatus" class="status-line hidden"></div>
+
+        <div id="docSelectorWrap" class="doc-selector hidden">
+          <label for="docSelect">Documento attivo</label>
+          <select id="docSelect"></select>
+        </div>
+      </section>
+
+      <section class="card toc-card">
+        <div class="card-header">
+          <h2>2. Indice TOC</h2>
+          <span id="tocStatsBadge" class="badge badge-muted">Nessun PDF</span>
+        </div>
+        <div class="toc-search-wrap">
+          <input id="tocFilterInput" type="search" placeholder="Filtra sezioni TOC..." />
+        </div>
+        <div id="tocTreeContainer" class="toc-tree">
+          <div class="empty-state-sm">
+            Carica un PDF o clicca <strong>Demo SEPA (120p)</strong> per esplorare la gerarchia TOC senza indicizzare l'intero documento.
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Right Main Panel: Interactive Tabs -->
+    <section class="main-panel">
+      <!-- Active Document Banner -->
+      <div id="activeDocBanner" class="doc-banner hidden">
+        <div class="doc-banner-info">
+          <span class="badge badge-indigo" id="bannerDocId">doc-...</span>
+          <strong id="bannerFilename">filename.pdf</strong>
+          <span class="muted" id="bannerPageCount">0 pagine</span>
+        </div>
+        <div id="selectedSectionBanner" class="selected-section-pill hidden">
+          Sezione selezionata: <strong id="selectedSectionLabel"></strong>
+          <button id="clearSectionBtn" class="icon-btn" type="button" title="Deseleziona sezione">&times;</button>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="extraction" role="tab" aria-selected="true" type="button">
+          Estrazione Agenti <span class="tab-sub">LangGraph + Pydantic v2</span>
+        </button>
+        <button class="tab" data-tab="search" role="tab" aria-selected="false" type="button">
+          Ricerca Ibrida &amp; Q&amp;A <span class="tab-sub">Qualsiasi PDF · Qdrant RRF</span>
+        </button>
+        <button class="tab" data-tab="tables" role="tab" aria-selected="false" type="button">
+          Tabelle Multi-Pagina &amp; Pagine <span class="tab-sub">Header Stitching · CSV</span>
+        </button>
+      </nav>
+
+      <!-- TAB 1: Agentic Record Layout Extraction -->
+      <div id="tab-extraction" class="tab-pane active">
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>Estrazione Multi-Agente con Guardrail Pydantic v2</h2>
+              <p class="card-desc">
+                Naviga il TOC, indicizza selettivamente solo le pagine utili e le appendici in Qdrant Hybrid RRF, estrae le tabelle multi-pagina e valida offset/lunghezze/codici con loop di auto-correzione.
+              </p>
+            </div>
+          </div>
+
+          <div id="recordSuggestions" class="chips-row hidden"></div>
+
+          <form id="extractionForm" class="form-grid">
+            <div class="field">
+              <label for="targetRecordType">Target Record Type / Sezione</label>
+              <input id="targetRecordType" type="text" placeholder="es. SEPA-CT-01, SEPA-DD-02, ISO-CAMT-053" required />
+            </div>
+            <div class="field field-wide">
+              <label for="extractionQuery">Query di estrazione</label>
+              <input id="extractionQuery" type="text" placeholder="Estrai il tracciato completo con offset contigui e risolvi tutti i codici delle Appendici." required />
+            </div>
+            <div class="field-actions">
+              <button id="runExtractionBtn" class="btn btn-primary" type="submit" disabled>
+                Avvia Estrazione Multi-Agente
+              </button>
+            </div>
+          </form>
+
+          <div id="extractionBanner" class="job-banner hidden"></div>
+        </section>
+
+        <!-- Extraction Results -->
+        <div id="extractionResults" class="hidden">
+          <!-- KPI Metrics -->
+          <section class="kpi-grid">
+            <div class="kpi-card">
+              <span class="kpi-label">Pagine Lette (TOC-First)</span>
+              <strong class="kpi-value" id="kpiPagesRead">-</strong>
+              <span class="kpi-sub" id="kpiPagesRatio">-</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Token Totali</span>
+              <strong class="kpi-value" id="kpiTokens">-</strong>
+              <span class="kpi-sub" id="kpiTokensBreakdown">-</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Retry Guardrail</span>
+              <strong class="kpi-value" id="kpiRetries">-</strong>
+              <span class="kpi-sub" id="kpiGuardrailStatus">-</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Latenza Esecuzione</span>
+              <strong class="kpi-value" id="kpiLatency">-</strong>
+              <span class="kpi-sub" id="kpiTotalBytes">-</span>
+            </div>
+          </section>
+
+          <!-- Validation Errors (if FAILED_VALIDATION / ERROR) -->
+          <section id="validationErrorsCard" class="card error-card hidden">
+            <h3>Errori di Validazione Pydantic (Fail-Closed)</h3>
+            <ul id="validationErrorsList" class="error-list"></ul>
+          </section>
+
+          <!-- Verified Contract Fields Table -->
+          <section id="contractCard" class="card hidden">
+            <div class="card-header wrap">
+              <div>
+                <h3 id="contractTitle">RecordLayoutContract Verificato</h3>
+                <p class="card-desc" id="contractMeta"></p>
+              </div>
+              <div class="btn-group">
+                <input id="fieldFilterInput" class="input-sm" type="search" placeholder="Filtra campi / codici..." />
+                <button id="exportJsonBtn" class="btn btn-secondary btn-sm" type="button">Scarica JSON</button>
+                <button id="exportCsvBtn" class="btn btn-secondary btn-sm" type="button">Scarica CSV</button>
+                <button id="copyJsonBtn" class="btn btn-ghost btn-sm" type="button">Copia JSON</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Field Code</th>
+                    <th>Campo &amp; Descrizione</th>
+                    <th>Offset</th>
+                    <th>Len</th>
+                    <th>Tipo</th>
+                    <th>Req</th>
+                    <th>Appendice &amp; Codici Risolti</th>
+                    <th>Provenienza</th>
+                  </tr>
+                </thead>
+                <tbody id="contractTableBody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- Agent Audit Trail Timeline -->
+          <section class="card">
+            <div class="card-header">
+              <h3>Agent Audit Trail (LangGraph Nodes &amp; Tool Calls)</h3>
+              <span id="auditCountBadge" class="badge badge-muted">0 eventi</span>
+            </div>
+            <ol id="auditTimeline" class="timeline"></ol>
+          </section>
+        </div>
+
+        <!-- Recent Jobs -->
+        <section id="recentJobsCard" class="card hidden">
+          <div class="card-header">
+            <h3>Cronologia Job Recenti</h3>
+          </div>
+          <div id="recentJobsList" class="jobs-list"></div>
+        </section>
+      </div>
+
+      <!-- TAB 2: Hybrid Search & Q&A (Any PDF) -->
+      <div id="tab-search" class="tab-pane">
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>Ricerca Ibrida Qdrant (Dense + Sparse RRF) &amp; Q&amp;A</h2>
+              <p class="card-desc">
+                Funziona su <strong>qualsiasi PDF</strong> caricato: indicizza in modo selettivo la sezione o le pagine richieste e restituisce risposte radicate con citazioni esatte di pagina e sezione.
+              </p>
+            </div>
+          </div>
+
+          <form id="searchForm" class="form-grid">
+            <div class="field field-wide">
+              <label for="searchQuery">Domanda o parole chiave</label>
+              <input id="searchQuery" type="text" placeholder="es. Quali sono i codici valuta ammessi in Appendix A? oppure cerca qualsiasi concetto nel tuo PDF" required />
+            </div>
+            <div class="field">
+              <label for="searchScope">Ambito di ricerca</label>
+              <select id="searchScope">
+                <option value="auto">Documento intero (fino a 120 pag.)</option>
+                <option value="section">Solo sezione TOC selezionata</option>
+                <option value="range">Intervallo pagine personalizzato</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="exactCodeFilter">Filtro codice esatto (opzionale)</label>
+              <input id="exactCodeFilter" type="text" placeholder="es. CT-CCY-13 o Appendix A" />
+            </div>
+            <div id="searchRangeFields" class="range-pair hidden">
+              <div class="field">
+                <label for="searchStartPage">Da pagina</label>
+                <input id="searchStartPage" type="number" min="1" value="1" />
+              </div>
+              <div class="field">
+                <label for="searchEndPage">A pagina</label>
+                <input id="searchEndPage" type="number" min="1" value="10" />
+              </div>
+            </div>
+            <div class="field-actions">
+              <button id="runSearchBtn" class="btn btn-primary" type="submit" disabled>
+                Cerca con Qdrant Hybrid RRF
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <div id="searchResults" class="hidden">
+          <section class="card answer-card">
+            <div class="card-header">
+              <h3>Risposta Grounded</h3>
+              <div class="btn-group">
+                <span id="searchAnswerModeBadge" class="badge badge-indigo"></span>
+                <span id="searchIndexedBadge" class="badge badge-muted"></span>
+              </div>
+            </div>
+            <pre id="searchAnswerText" class="answer-text"></pre>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <h3>Passaggi Recuperati (RRF Fusion)</h3>
+              <span id="searchHitsCount" class="badge badge-muted">0 hit</span>
+            </div>
+            <div id="searchHitsList" class="hits-list"></div>
+          </section>
+        </div>
+      </div>
+
+      <!-- TAB 3: Multi-Page Table Stitcher & Page Reader -->
+      <div id="tab-tables" class="tab-pane">
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>Estrattore Tabelle Multi-Pagina &amp; Ispettore Pagine</h2>
+              <p class="card-desc">
+                Seleziona una sezione dal TOC a sinistra oppure indica un intervallo di pagine per unire automaticamente tabelle spezzate su più pagine con ereditarietà degli header, oppure leggere il testo grezzo.
+              </p>
+            </div>
+          </div>
+
+          <div class="toolbar-row">
+            <div class="field">
+              <label for="tblStartPage">Da pagina</label>
+              <input id="tblStartPage" type="number" min="1" value="1" />
+            </div>
+            <div class="field">
+              <label for="tblEndPage">A pagina</label>
+              <input id="tblEndPage" type="number" min="1" value="5" />
+            </div>
+            <div class="toolbar-buttons">
+              <button id="extractTablesBtn" class="btn btn-primary" type="button" disabled>
+                Estrai &amp; Unisci Tabelle
+              </button>
+              <button id="readPagesBtn" class="btn btn-secondary" type="button" disabled>
+                Leggi Testo Pagine
+              </button>
+            </div>
+          </div>
+          <div id="tablesStatus" class="status-line hidden"></div>
+        </section>
+
+        <div id="tablesOutput"></div>
+        <div id="pagesOutput"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -184,3 +184,7 @@ class JobStorePort(Protocol):
     async def get(self, job_id: str) -> ExtractionJob | None:
         """Fetch an extraction job by ID, or None if not found."""
         ...
+
+    async def list_all(self) -> list[ExtractionJob]:
+        """List all extraction jobs ordered newest first."""
+        ...
