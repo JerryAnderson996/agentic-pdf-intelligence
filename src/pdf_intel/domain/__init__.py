@@ -1,0 +1,63 @@
+"""Domain schemas, invariants, and hexagonal port definitions."""
+
+from pdf_intel.domain.ports import (
+    DocumentStorePort,
+    EmbeddingProviderPort,
+    JobStorePort,
+    LLMExtractionResult,
+    LLMPlanResult,
+    LLMProviderPort,
+    PDFParserPort,
+    SparseVectorData,
+    VectorStorePort,
+)
+from pdf_intel.domain.schemas import (
+    ContentType,
+    DataType,
+    DocumentMetadata,
+    ExtractedTable,
+    ExtractionJob,
+    ExtractionMetrics,
+    FieldSpec,
+    IndexedChunk,
+    JobStatus,
+    NavigationPlan,
+    RecordLayoutContract,
+    SearchHit,
+    TableRow,
+    TOCSection,
+    TokenUsage,
+)
+from pdf_intel.domain.validators import (
+    extract_validation_error_messages,
+    format_validation_errors,
+)
+
+__all__ = [
+    "ContentType",
+    "DataType",
+    "DocumentMetadata",
+    "DocumentStorePort",
+    "EmbeddingProviderPort",
+    "ExtractedTable",
+    "ExtractionJob",
+    "ExtractionMetrics",
+    "FieldSpec",
+    "IndexedChunk",
+    "JobStatus",
+    "JobStorePort",
+    "LLMExtractionResult",
+    "LLMPlanResult",
+    "LLMProviderPort",
+    "NavigationPlan",
+    "PDFParserPort",
+    "RecordLayoutContract",
+    "SearchHit",
+    "SparseVectorData",
+    "TOCSection",
+    "TableRow",
+    "TokenUsage",
+    "VectorStorePort",
+    "extract_validation_error_messages",
+    "format_validation_errors",
+]

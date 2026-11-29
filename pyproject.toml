@@ -1,0 +1,88 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentic-pdf-intelligence"
+version = "0.1.0"
+description = "Production-grade multi-agent PDF intelligence microservice using TOC-first hierarchical navigation, Qdrant Hybrid Search (Dense+Sparse RRF), LangGraph, and strict Pydantic v2 guardrails."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.0",
+    "fastembed>=0.9.1",
+    "httpx>=0.29.0",
+    "langchain-core>=1.8.5",
+    "langchain-google-genai>=4.5.3",
+    "langchain-openai>=1.8.5",
+    "langgraph>=1.2.24",
+    "pdfplumber>=0.11.11",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "pymupdf>=2.2",
+    "python-multipart>=0.0.34",
+    "qdrant-client>=1.20.0",
+    "reportlab>=5.1.2",
+    "structlog>=26.1.0",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pdf_intel"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests", "scripts", "evals"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "B",    # flake8-bugbear
+    "C4",   # flake8-comprehensions
+    "UP",   # pyupgrade
+    "SIM",  # flake8-simplify
+    "RUF",  # ruff-specific rules
+]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+no_implicit_optional = true
+mypy_path = "src"
+packages = ["pdf_intel"]
+
+[[tool.mypy.overrides]]
+module = [
+    "pymupdf.*",
+    "pdfplumber.*",
+    "fastembed.*",
+    "langgraph.*",
+    "langchain_core.*",
+    "langchain_openai.*",
+    "langchain_google_genai.*",
+]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+addopts = "-q"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+]
